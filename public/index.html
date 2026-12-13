@@ -1,0 +1,73 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atlas</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Instrument+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#E8EDF0;--card:#F6F8F9;--ink:#1B2733;--mute:#5E6E7B;--line:#C3CED5;--acc:#1F6F78;--on:#fff;--ocre:#B9791C}
+@media(prefers-color-scheme:dark){:root{--bg:#131B23;--card:#1B2530;--ink:#E4EBEF;--mute:#8C9CA8;--line:#2C3A46;--acc:#59B3BC;--on:#0c1319;--ocre:#E0A44A}}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Instrument Sans',system-ui,sans-serif;display:flex;flex-direction:column}
+h1,h2{font-family:'Bricolage Grotesque',sans-serif;margin:0}h1{font-size:26px}h2{font-size:18px;margin:20px 0 6px}
+header,main{width:100%;max-width:720px;margin:0 auto;padding:0 16px}header{padding-top:14px}
+header p{margin:0;color:var(--mute);font-size:14px}
+nav{display:flex;gap:4px;overflow-x:auto;margin:10px 0;border-bottom:1px solid var(--line)}
+nav a{padding:8px 12px;cursor:pointer;color:var(--mute);border-bottom:2px solid transparent;white-space:nowrap}nav a.on{color:var(--ink);border-color:var(--acc);font-weight:500}
+main{flex:1;min-height:0;overflow-y:auto;padding-bottom:24px}main.c{display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}
+#msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0 10px}
+.m{max-width:86%;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid var(--line)}.m.user{align-self:flex-end;background:var(--acc);color:var(--on);border-color:var(--acc)}
+form{display:flex;gap:8px}textarea,input[type=text]{flex:1;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;resize:none;width:100%}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px}
+form button,.add{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:500}.add{margin:10px 0}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0 9px 10px;border-bottom:1px solid var(--line);border-left:3px solid transparent}
+.row.now{border-left-color:var(--ocre);background:linear-gradient(90deg,color-mix(in srgb,var(--ocre) 14%,transparent),transparent)}.row.done{opacity:.5;text-decoration:line-through}
+.row .t{font-variant-numeric:tabular-nums;color:var(--mute);min-width:96px;font-size:14px}.row small{display:block;color:var(--mute);font-size:13px;text-decoration:none}
+.row button{padding:2px 8px;border:0;background:none;color:var(--mute)}.mute{color:var(--mute)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style></head><body>
+<header><h1>Atlas</h1><p id="sub"></p><nav id="nav"></nav></header><main id="view"></main>
+<script>
+const $=s=>document.querySelector(s);let S={routine:[],goals:[],tasks:[],journal:[],projects:[],checks:{},chat:[]},tab='chat',pending=null;
+const TABS={chat:'Chat',hoje:'Hoje',rotina:'Rotina',metas:'Metas',diario:'Diário',projetos:'Projetos'};
+const DN=['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+const api=(m,u,b)=>fetch('/api/'+u,{method:m,headers:{'content-type':'application/json'},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+const hm=()=>new Date().toTimeString().slice(0,5);
+const byStart=(a,b)=>(a.start||'99').localeCompare(b.start||'99');
+const FIELDS={routine:[['title','Título'],['start','Início (HH:MM)'],['end','Fim (HH:MM, opcional)'],['note','Observação']],goals:[['title','Meta'],['horizon','Prazo: curto, medio ou longo'],['status','Estado: desejo, compromisso, andamento ou concluida'],['nextAction','Próxima ação'],['progress','Progresso (0-100)']],tasks:[['title','Tarefa']],projects:[['name','Projeto'],['status','Status: ativo, arquivado ou confirmar'],['notes','Notas']]};
+async function load(){S=await api('GET','state');render()}
+const go=t=>{tab=t;render()};
+async function chk(k){await api('POST','check',{key:k});load()}
+async function tog(id,done){await api('PUT','tasks/'+id,{done});load()}
+async function del(c,id){if(confirm('Remover este item?')){await api('DELETE',c+'/'+id);load()}}
+async function ed(c,id){
+ const it=id?S[c].find(x=>x.id===id):{},o={};
+ if(c==='routine'){const v=prompt('Dias: números de 0 (dom) a 6 (sáb), ex. 1,3,5 — ou "todos"',it.days?it.days.join(','):'todos');if(v===null)return;o.days=/todos/i.test(v)?[0,1,2,3,4,5,6]:v.split(/[ ,]+/).map(Number).filter(n=>n>=0&&n<=6)}
+ for(const[k,l]of FIELDS[c]){const v=prompt(l,it[k]??'');if(v===null)return;o[k]=k==='progress'?(+v||0):v}
+ await api(id?'PUT':'POST',c+(id?'/'+id:''),o);load()}
+const rows=(c,items,line,sub)=>items.map(i=>`<div class="row"><span style="flex:1">${line(i)}${sub&&sub(i)?`<small>${sub(i)}</small>`:''}</span><button onclick="ed('${c}','${i.id}')" aria-label="Editar">✎</button><button onclick="del('${c}','${i.id}')" aria-label="Remover">✕</button></div>`).join('')||'<p class="mute">Nada aqui ainda. Peça no chat ou use o botão.</p>';
+const slot=r=>`<span class="t">${r.start?r.start+(r.end?'–'+r.end:''):'sem horário'}</span>`;
+const VIEWS={
+ hoje(){const d=new Date(),wd=d.getDay(),day=d.toLocaleDateString('sv-SE'),its=S.routine.filter(r=>r.days.includes(wd)).sort(byStart);let seen=false;
+  const tk=S.tasks.filter(t=>t.date===day||(!t.date&&!t.done));
+  return `<h2>${DN[wd]}, ${d.toLocaleDateString('pt-BR',{day:'numeric',month:'long'})}</h2>`+its.map(r=>{const k=day+'|'+r.id,dn=S.checks[k],now=!seen&&!dn&&r.start&&(r.end||r.start)>=hm();if(now)seen=true;
+   return `<label class="row${now?' now':''}${dn?' done':''}"><input type="checkbox" ${dn?'checked':''} onchange="chk('${k}')">${slot(r)}<span>${esc(r.title)}${r.note?`<small>${esc(r.note)}</small>`:''}</span></label>`}).join('')
+  +`<h2>Tarefas do dia</h2>`+(tk.map(t=>`<label class="row${t.done?' done':''}"><input type="checkbox" ${t.done?'checked':''} onchange="tog('${t.id}',this.checked)"><span style="flex:1">${esc(t.title)}</span></label>`).join('')||'<p class="mute">Sem tarefas.</p>')
+  +`<p><input type="text" id="nt" placeholder="Nova tarefa e Enter" onkeydown="if(event.key==='Enter'&&this.value.trim()){api('POST','tasks',{title:this.value.trim(),date:'${day}',done:false}).then(load)}"></p>`},
+ rotina(){return `<p class="mute">Itens que se repetem em vários dias são editados em todos eles. Para mudanças maiores, peça no chat.</p><button class="add" onclick="ed('routine')">+ Novo bloco</button>`+[1,2,3,4,5,6,0].map(d=>`<h2>${DN[d]}</h2>`+rows('routine',S.routine.filter(r=>r.days.includes(d)).sort(byStart),r=>`${slot(r)} ${esc(r.title)}`,r=>esc(r.note))).join('')},
+ metas(){const g=h=>S.goals.filter(x=>x.horizon===h),known=['curto','medio','longo'],L=(t,a)=>a.length?`<h2>${t}</h2>`+rows('goals',a,x=>esc(x.title),x=>[x.status,x.nextAction&&'próximo: '+x.nextAction,x.progress?x.progress+'%':''].filter(Boolean).map(esc).join(' • ')):'';
+  return `<button class="add" onclick="ed('goals')">+ Nova meta</button>`+L('Curto prazo',g('curto'))+L('Médio prazo',g('medio'))+L('Longo prazo',g('longo'))+L('Prazo a definir',S.goals.filter(x=>!known.includes(x.horizon)))},
+ diario(){return `<h2>Novo registro</h2><textarea id="jt" rows="5" placeholder="O que aconteceu, o que você pensou…"></textarea><button class="add" onclick="const t=$('#jt').value.trim();if(t)api('POST','journal',{text:t}).then(load)">Salvar registro</button>`+[...S.journal].reverse().map(j=>`<div class="row" style="align-items:flex-start"><span style="flex:1"><small>${esc(j.date)}</small>${md(j.text)}</span><button onclick="del('journal','${j.id}')" aria-label="Remover">✕</button></div>`).join('')},
+ projetos(){return `<button class="add" onclick="ed('projects')">+ Novo projeto</button>`+rows('projects',S.projects,p=>esc(p.name),p=>[p.status,p.notes].filter(Boolean).map(esc).join(' • '))}
+};
+function msgs(){const m=$('#msgs');m.innerHTML=S.chat.map(x=>`<div class="m ${x.role}">${md(x.content)}</div>`).join('')+(pending?`<div class="m user">${md(pending)}</div><div class="m">…</div>`:'')||'<p class="mute">Diga o que quer organizar. Ex.: “crie um despertar às 6:00 de segunda a sexta”.</p>';m.scrollTop=m.scrollHeight}
+function render(){
+ $('#sub').textContent=new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
+ $('#nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<a class="${k===tab?'on':''}" tabindex="0" onclick="go('${k}')" onkeydown="if(event.key==='Enter')go('${k}')">${v}</a>`).join('');
+ const v=$('#view');v.className=tab==='chat'?'c':'';
+ if(tab!=='chat'){v.innerHTML=VIEWS[tab]();return}
+ v.innerHTML='<div id="msgs"></div><form id="f"><textarea id="in" rows="2" placeholder="Fale com a Atlas"></textarea><button>Enviar</button></form>';msgs();
+ $('#in').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#f').requestSubmit()}};
+ $('#f').onsubmit=async e=>{e.preventDefault();const t=$('#in').value.trim();if(!t||pending)return;$('#in').value='';pending=t;msgs();
+  const r=await api('POST','chat',{message:t});pending=null;
+  if(r.error){S.chat.push({role:'user',content:t},{role:'assistant',content:'Erro: '+r.error});msgs()}else load()}}
+render();load();
+</script></body></html>
